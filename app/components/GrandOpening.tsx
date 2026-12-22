@@ -36,6 +36,8 @@ export function GrandOpening({
   const [count, setCount] = useState<number>(countdownSeconds);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const masterGainRef = useRef<GainNode | null>(null);
+  const reverbSendRef = useRef<ConvolverNode | null>(null);
   const noiseBufferRef = useRef<AudioBuffer | null>(null);
   const timersRef = useRef<number[]>([]);
 
@@ -54,13 +56,68 @@ export function GrandOpening({
     if (!AudioCtx) return null;
 
     if (!audioCtxRef.current) {
-      audioCtxRef.current = new AudioCtx();
+      const ctx = new AudioCtx();
+
+      // Master bus with gentle limiter so audio is loud and clear without clipping.
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.setValueAtTime(-10, ctx.currentTime);
+      compressor.knee.setValueAtTime(16, ctx.currentTime);
+      compressor.ratio.setValueAtTime(3, ctx.currentTime);
+      compressor.attack.setValueAtTime(0.004, ctx.currentTime);
+      compressor.release.setValueAtTime(0.16, ctx.currentTime);
+
+      const masterGain = ctx.createGain();
+      masterGain.gain.setValueAtTime(1.0, ctx.currentTime);
+      masterGain.connect(compressor);
+      compressor.connect(ctx.destination);
+
+      // Subtle stereo auditorium reverb impulse response for warmth and depth.
+      const irLength = Math.floor(ctx.sampleRate * 1.9);
+      const irBuffer = ctx.createBuffer(2, irLength, ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const channel = irBuffer.getChannelData(ch);
+        for (let i = 0; i < irLength; i++) {
+          const decay = Math.pow(1 - i / irLength, 2.8);
+          channel[i] = (Math.random() * 2 - 1) * decay;
+        }
+      }
+      const convolver = ctx.createConvolver();
+      convolver.buffer = irBuffer;
+
+      const reverbFilter = ctx.createBiquadFilter();
+      reverbFilter.type = "lowpass";
+      reverbFilter.frequency.setValueAtTime(3200, ctx.currentTime);
+
+      const reverbGain = ctx.createGain();
+      reverbGain.gain.setValueAtTime(0.32, ctx.currentTime);
+
+      convolver.connect(reverbFilter);
+      reverbFilter.connect(reverbGain);
+      reverbGain.connect(masterGain);
+
+      audioCtxRef.current = ctx;
+      masterGainRef.current = masterGain;
+      reverbSendRef.current = convolver;
     }
+
     if (audioCtxRef.current.state === "suspended") {
       void audioCtxRef.current.resume();
     }
     return audioCtxRef.current;
   }, [enableSound]);
+
+  // Helper to route any voice to the master bus + subtle room reverb.
+  const routeToStage = useCallback((node: AudioNode, ctx: AudioContext, wetAmount = 0.25) => {
+    const master = masterGainRef.current ?? ctx.destination;
+    node.connect(master);
+
+    if (reverbSendRef.current && wetAmount > 0) {
+      const send = ctx.createGain();
+      send.gain.setValueAtTime(wetAmount, ctx.currentTime);
+      node.connect(send);
+      send.connect(reverbSendRef.current);
+    }
+  }, []);
 
   // Shared white-noise buffer reused for crisp pop and applause synthesis.
   const getNoiseBuffer = useCallback((ctx: AudioContext) => {
@@ -76,105 +133,122 @@ export function GrandOpening({
     return noiseBufferRef.current;
   }, []);
 
-  // Punchy confetti-cannon / party-popper burst (low thump + crisp air crack).
+  // Punchy confetti-cannon pop (warm air thump + crisp filtered pop routed through hall reverb).
   const playConfettiPop = useCallback(
     (panValue = 0, intensity = 1) => {
       const ctx = ensureAudioContext();
       if (!ctx) return;
 
       const now = ctx.currentTime;
-      const panner =
-        typeof ctx.createStereoPanner === "function" ? ctx.createStereoPanner() : null;
-      if (panner) {
-        panner.pan.setValueAtTime(panValue, now);
-        panner.connect(ctx.destination);
-      }
-      const out = panner ?? ctx.destination;
+      const voiceBus = ctx.createGain();
+      voiceBus.gain.setValueAtTime(1, now);
 
-      // Air-pressure thump.
+      if (typeof ctx.createStereoPanner === "function") {
+        const panner = ctx.createStereoPanner();
+        panner.pan.setValueAtTime(panValue, now);
+        voiceBus.connect(panner);
+        routeToStage(panner, ctx, 0.35);
+      } else {
+        routeToStage(voiceBus, ctx, 0.35);
+      }
+
+      // Warm air-cannon punch.
       const osc = ctx.createOscillator();
       const oscGain = ctx.createGain();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(210 + Math.random() * 35, now);
-      osc.frequency.exponentialRampToValueAtTime(42, now + 0.11);
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(185 + Math.random() * 25, now);
+      osc.frequency.exponentialRampToValueAtTime(46, now + 0.11);
 
       oscGain.gain.setValueAtTime(0.001, now);
       oscGain.gain.linearRampToValueAtTime(0.42 * intensity, now + 0.006);
-      oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      oscGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.16);
 
       osc.connect(oscGain);
-      oscGain.connect(out);
+      oscGain.connect(voiceBus);
       osc.start(now);
-      osc.stop(now + 0.16);
+      osc.stop(now + 0.18);
 
-      // Crisp popper snap.
+      // Clean paper/confetti snap (warm bandpass so it doesn't sound like harsh static).
       const noise = ctx.createBufferSource();
       noise.buffer = getNoiseBuffer(ctx);
       const filter = ctx.createBiquadFilter();
       filter.type = "bandpass";
-      filter.frequency.setValueAtTime(1600 + Math.random() * 700, now);
-      filter.Q.setValueAtTime(0.85, now);
+      filter.frequency.setValueAtTime(1350 + Math.random() * 450, now);
+      filter.Q.setValueAtTime(0.95, now);
 
       const noiseGain = ctx.createGain();
       noiseGain.gain.setValueAtTime(0.001, now);
-      noiseGain.gain.linearRampToValueAtTime(0.36 * intensity, now + 0.004);
-      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+      noiseGain.gain.linearRampToValueAtTime(0.28 * intensity, now + 0.004);
+      noiseGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.12);
 
       noise.connect(filter);
       filter.connect(noiseGain);
-      noiseGain.connect(out);
-      noise.start(now, Math.random() * 0.6, 0.16);
-      noise.stop(now + 0.17);
+      noiseGain.connect(voiceBus);
+      noise.start(now, Math.random() * 0.6, 0.15);
+      noise.stop(now + 0.16);
     },
-    [ensureAudioContext, getNoiseBuffer],
+    [ensureAudioContext, getNoiseBuffer, routeToStage],
   );
 
-  // Layered auditorium applause: overlapping stereo hand-claps with a natural swell & fade.
+  // Realistic auditorium applause: warm overlapping stereo hand-claps with hall ambience.
   const playApplause = useCallback(
-    (durationSeconds = 4.4) => {
+    (durationSeconds = 4.6) => {
       const ctx = ensureAudioContext();
       if (!ctx) return;
 
       const noiseBuffer = getNoiseBuffer(ctx);
       const startTime = ctx.currentTime;
+      const applauseBus = ctx.createGain();
+      applauseBus.gain.setValueAtTime(1, startTime);
 
-      // Subtle warm room-applause bed so individual claps blend like a crowd.
+      // Warm hall EQ so applause sounds natural and full, never harsh or papery.
+      const toneLp = ctx.createBiquadFilter();
+      toneLp.type = "lowpass";
+      toneLp.frequency.setValueAtTime(3600, startTime);
+      toneLp.Q.setValueAtTime(0.6, startTime);
+
+      const toneHp = ctx.createBiquadFilter();
+      toneHp.type = "highpass";
+      toneHp.frequency.setValueAtTime(320, startTime);
+
+      applauseBus.connect(toneHp);
+      toneHp.connect(toneLp);
+      routeToStage(toneLp, ctx, 0.42);
+
+      // Subtle warm crowd ambience bed.
       const bed = ctx.createBufferSource();
       bed.buffer = noiseBuffer;
       bed.loop = true;
 
       const bedFilter = ctx.createBiquadFilter();
       bedFilter.type = "bandpass";
-      bedFilter.frequency.setValueAtTime(1150, startTime);
-      bedFilter.Q.setValueAtTime(0.65, startTime);
+      bedFilter.frequency.setValueAtTime(1050, startTime);
+      bedFilter.Q.setValueAtTime(0.6, startTime);
 
       const bedGain = ctx.createGain();
       bedGain.gain.setValueAtTime(0.0001, startTime);
-      bedGain.gain.linearRampToValueAtTime(0.09, startTime + 0.55);
-      bedGain.gain.setValueAtTime(0.085, startTime + durationSeconds * 0.58);
+      bedGain.gain.linearRampToValueAtTime(0.075, startTime + 0.65);
+      bedGain.gain.setValueAtTime(0.07, startTime + durationSeconds * 0.56);
       bedGain.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSeconds);
 
       bed.connect(bedFilter);
       bedFilter.connect(bedGain);
-      bedGain.connect(ctx.destination);
+      bedGain.connect(applauseBus);
       bed.start(startTime);
-      bed.stop(startTime + durationSeconds + 0.05);
+      bed.stop(startTime + durationSeconds + 0.06);
 
-      // Many distinct randomized hand-claps across the stereo field.
-      const clapCount = 95;
+      // Distinct stereo hand-claps with slight natural timing variation.
+      const clapCount = 110;
       for (let i = 0; i < clapCount; i++) {
-        // Skew slightly denser near the peak of the applause.
         const progress = i / clapCount;
-        const offset =
-          progress * durationSeconds * 0.92 + Math.random() * 0.25;
+        const offset = progress * durationSeconds * 0.92 + Math.random() * 0.24;
         const t = startTime + offset;
 
-        // Crowd envelope: ramps up fast, sustains, fades smoothly.
         const envelope =
-          progress < 0.14
-            ? progress / 0.14
-            : progress > 0.65
-              ? Math.max(0, 1 - (progress - 0.65) / 0.35)
+          progress < 0.16
+            ? progress / 0.16
+            : progress > 0.62
+              ? Math.max(0, 1 - (progress - 0.62) / 0.38)
               : 1;
 
         const clap = ctx.createBufferSource();
@@ -182,12 +256,12 @@ export function GrandOpening({
 
         const filter = ctx.createBiquadFilter();
         filter.type = "bandpass";
-        filter.frequency.setValueAtTime(850 + Math.random() * 2100, t);
-        filter.Q.setValueAtTime(1.8 + Math.random() * 2.8, t);
+        filter.frequency.setValueAtTime(820 + Math.random() * 1950, t);
+        filter.Q.setValueAtTime(1.9 + Math.random() * 2.4, t);
 
         const gain = ctx.createGain();
-        const peak = (0.09 + Math.random() * 0.12) * envelope;
-        const decay = 0.045 + Math.random() * 0.065;
+        const peak = (0.075 + Math.random() * 0.11) * envelope;
+        const decay = 0.042 + Math.random() * 0.06;
 
         gain.gain.setValueAtTime(0.0001, t);
         gain.gain.linearRampToValueAtTime(peak, t + 0.003);
@@ -200,71 +274,213 @@ export function GrandOpening({
           const pan = ctx.createStereoPanner();
           pan.pan.setValueAtTime(Math.random() * 1.8 - 0.9, t);
           gain.connect(pan);
-          pan.connect(ctx.destination);
+          pan.connect(applauseBus);
         } else {
-          gain.connect(ctx.destination);
+          gain.connect(applauseBus);
         }
 
         clap.start(t, Math.random() * 1.0, decay + 0.02);
         clap.stop(t + decay + 0.025);
       }
     },
-    [ensureAudioContext, getNoiseBuffer],
+    [ensureAudioContext, getNoiseBuffer, routeToStage],
   );
 
-  const playTick = useCallback(
-    (step: number) => {
+  // Soft velvet curtain whoosh sweeping outward as both drapes glide open.
+  const playCurtainWhoosh = useCallback(
+    (duration = 2.0) => {
       const ctx = ensureAudioContext();
       if (!ctx) return;
 
       const now = ctx.currentTime;
-      const osc = ctx.createOscillator();
+      const noise = ctx.createBufferSource();
+      noise.buffer = getNoiseBuffer(ctx);
+      noise.loop = true;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.frequency.setValueAtTime(220, now);
+      filter.frequency.exponentialRampToValueAtTime(760, now + duration * 0.42);
+      filter.frequency.exponentialRampToValueAtTime(190, now + duration);
+      filter.Q.setValueAtTime(0.85, now);
+
       const gain = ctx.createGain();
-      // Gentle pitch lift on final countdown beats.
-      const baseFreq = step <= 1 ? 523.25 : step === 2 ? 440 : 392;
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.24, now + duration * 0.25);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(baseFreq, now);
-      osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.72, now + 0.35);
+      noise.connect(filter);
+      filter.connect(gain);
+      routeToStage(gain, ctx, 0.35);
 
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(0.22, now + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
-
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.52);
+      noise.start(now, Math.random() * 0.5, duration + 0.08);
+      noise.stop(now + duration + 0.1);
     },
-    [ensureAudioContext],
+    [ensureAudioContext, getNoiseBuffer, routeToStage],
   );
 
+  // Subtle ceremonial timpani swell over the final beat leading into the curtain opening.
+  const playRollSwell = useCallback(
+    (duration = 0.95) => {
+      const ctx = ensureAudioContext();
+      if (!ctx) return;
+
+      const now = ctx.currentTime;
+      const strokes = 10;
+      for (let i = 0; i < strokes; i++) {
+        const progress = i / (strokes - 1);
+        const t = now + progress * duration;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(125 + progress * 25, t);
+        osc.frequency.exponentialRampToValueAtTime(62, t + 0.12);
+
+        const peak = 0.07 + progress * 0.2;
+        gain.gain.setValueAtTime(0.001, t);
+        gain.gain.linearRampToValueAtTime(peak, t + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.14);
+
+        osc.connect(gain);
+        routeToStage(gain, ctx, 0.3);
+        osc.start(t);
+        osc.stop(t + 0.16);
+      }
+    },
+    [ensureAudioContext, routeToStage],
+  );
+
+  // Cohesive ceremonial countdown beat: single crisp soft "tik" + warm stage timpani + rising bell.
+  const playTick = useCallback(
+    (step: number) => {
+      if (!enableSound) return;
+
+      const ctx = ensureAudioContext();
+      if (!ctx) return;
+
+      const now = ctx.currentTime;
+      const isFinalBeat = step <= 1;
+
+      const voiceBus = ctx.createGain();
+      voiceBus.gain.setValueAtTime(1, now);
+      routeToStage(voiceBus, ctx, isFinalBeat ? 0.45 : 0.32);
+
+      // 1) Single clean woody "tik" transient (no double robotic off-beat noise).
+      const tik = ctx.createBufferSource();
+      tik.buffer = getNoiseBuffer(ctx);
+      const tikFilter = ctx.createBiquadFilter();
+      tikFilter.type = "bandpass";
+      tikFilter.frequency.setValueAtTime(isFinalBeat ? 2600 : 2100, now);
+      tikFilter.Q.setValueAtTime(3.6, now);
+
+      const tikGain = ctx.createGain();
+      tikGain.gain.setValueAtTime(0.001, now);
+      tikGain.gain.linearRampToValueAtTime(isFinalBeat ? 0.32 : 0.24, now + 0.002);
+      tikGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.036);
+
+      tik.connect(tikFilter);
+      tikFilter.connect(tikGain);
+      tikGain.connect(voiceBus);
+      tik.start(now, Math.random() * 0.4, 0.04);
+      tik.stop(now + 0.045);
+
+      // 2) Warm stage drum pulse (audible on both laptop & PA speakers).
+      const drum = ctx.createOscillator();
+      const drumFilter = ctx.createBiquadFilter();
+      const drumGain = ctx.createGain();
+
+      drum.type = "triangle";
+      drum.frequency.setValueAtTime(isFinalBeat ? 195 : 155, now);
+      drum.frequency.exponentialRampToValueAtTime(isFinalBeat ? 76 : 62, now + 0.34);
+
+      drumFilter.type = "lowpass";
+      drumFilter.frequency.setValueAtTime(720, now);
+
+      drumGain.gain.setValueAtTime(0.001, now);
+      drumGain.gain.linearRampToValueAtTime(isFinalBeat ? 0.4 : 0.3, now + 0.012);
+      drumGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.46);
+
+      drum.connect(drumFilter);
+      drumFilter.connect(drumGain);
+      drumGain.connect(voiceBus);
+      drum.start(now);
+      drum.stop(now + 0.5);
+
+      // 3) Subtle rising harmonic bell building anticipation into the reveal chord.
+      const bellFreqs: Record<number, number> = {
+        5: 261.63, // C4
+        4: 293.66, // D4
+        3: 329.63, // E4
+        2: 392.0, // G4
+        1: 523.25, // C5
+      };
+      const freq = bellFreqs[step] ?? 329.63;
+
+      const bell = ctx.createOscillator();
+      const bellGain = ctx.createGain();
+      bell.type = "sine";
+      bell.frequency.setValueAtTime(freq, now);
+
+      bellGain.gain.setValueAtTime(0.0005, now);
+      bellGain.gain.linearRampToValueAtTime(isFinalBeat ? 0.16 : 0.1, now + 0.01);
+      bellGain.gain.exponentialRampToValueAtTime(0.0005, now + (isFinalBeat ? 0.78 : 0.52));
+
+      bell.connect(bellGain);
+      bellGain.connect(voiceBus);
+      bell.start(now);
+      bell.stop(now + 0.85);
+
+      // Build into the reveal on the final second.
+      if (step === 1) {
+        playRollSwell(0.88);
+      }
+    },
+    [enableSound, ensureAudioContext, getNoiseBuffer, routeToStage, playRollSwell],
+  );
+
+  // Lush orchestral-style warm pad swell opening up as the stage curtains part.
   const playFanfare = useCallback(() => {
     const ctx = ensureAudioContext();
     if (!ctx) return;
 
     const now = ctx.currentTime;
-    // Warm grand-opening major9 chord swell (C4-E4-G4-B4-D5).
-    const notes = [261.63, 329.63, 392.0, 493.88, 587.33];
+    const swellBus = ctx.createGain();
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(420, now);
+    filter.frequency.exponentialRampToValueAtTime(2800, now + 0.9);
+    filter.frequency.exponentialRampToValueAtTime(950, now + 3.1);
+    filter.Q.setValueAtTime(0.7, now);
 
-    notes.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      const start = now + idx * 0.045;
+    swellBus.connect(filter);
+    routeToStage(filter, ctx, 0.6);
 
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, start);
+    // Rich Cmaj9 chord with gentle stereo detuned chorusing.
+    const chord = [130.81, 196.0, 261.63, 329.63, 392.0, 493.88, 587.33];
+    chord.forEach((freq, idx) => {
+      [-3, 3].forEach((detune) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const start = now + idx * 0.03;
 
-      gain.gain.setValueAtTime(0.001, start);
-      gain.gain.linearRampToValueAtTime(0.085, start + 0.18);
-      gain.gain.exponentialRampToValueAtTime(0.0008, start + 2.6);
+        osc.type = idx < 2 ? "sawtooth" : "triangle";
+        osc.frequency.setValueAtTime(freq, start);
+        osc.detune.setValueAtTime(detune, start);
 
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(start + 2.7);
+        const peak = idx < 2 ? 0.035 : 0.028;
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.linearRampToValueAtTime(peak, start + 0.42);
+        gain.gain.setValueAtTime(peak * 0.85, start + 1.35);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 3.2);
+
+        osc.connect(gain);
+        gain.connect(swellBus);
+        osc.start(start);
+        osc.stop(start + 3.3);
+      });
     });
-  }, [ensureAudioContext]);
+  }, [ensureAudioContext, routeToStage]);
 
   const fireGrandConfetti = useCallback(() => {
     if (!enableConfetti || typeof window === "undefined") return;
@@ -334,6 +550,7 @@ export function GrandOpening({
 
     if (countdownSeconds <= 0) {
       setPhase("opening");
+      playCurtainWhoosh(curtainDuration * 0.85);
       playFanfare();
       fireGrandConfetti();
       const doneId = window.setTimeout(
@@ -352,6 +569,7 @@ export function GrandOpening({
     clearTimers,
     ensureAudioContext,
     countdownSeconds,
+    playCurtainWhoosh,
     playFanfare,
     fireGrandConfetti,
     curtainDuration,
@@ -375,6 +593,7 @@ export function GrandOpening({
         playTick(next);
       } else {
         setPhase("opening");
+        playCurtainWhoosh(curtainDuration * 0.85);
         playFanfare();
         fireGrandConfetti();
         const doneId = window.setTimeout(
@@ -387,7 +606,7 @@ export function GrandOpening({
 
     timersRef.current.push(id);
     return () => window.clearTimeout(id);
-  }, [phase, count, playTick, playFanfare, fireGrandConfetti, curtainDuration]);
+  }, [phase, count, playTick, playCurtainWhoosh, playFanfare, fireGrandConfetti, curtainDuration]);
 
   // Keyboard shortcuts: Enter/Space to start on idle, Escape to skip directly to banner.
   useEffect(() => {
@@ -411,6 +630,8 @@ export function GrandOpening({
       clearTimers();
       confetti.reset();
       noiseBufferRef.current = null;
+      masterGainRef.current = null;
+      reverbSendRef.current = null;
       if (audioCtxRef.current) {
         void audioCtxRef.current.close();
         audioCtxRef.current = null;
