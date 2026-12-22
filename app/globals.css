@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #000000;
+  --foreground: #ffffff;
 }
 
 @theme inline {
@@ -12,15 +12,73 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
 body {
   background: var(--background);
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
+  overflow: hidden;
+}
+
+/* Layered velvet folds for realistic red stage curtains */
+.curtain-velvet {
+  background-color: #65090e;
+  background-image:
+    linear-gradient(
+      180deg,
+      rgba(12, 0, 2, 0.72) 0%,
+      rgba(35, 0, 4, 0.12) 18%,
+      rgba(0, 0, 0, 0.04) 55%,
+      rgba(15, 0, 2, 0.58) 100%
+    ),
+    repeating-linear-gradient(
+      90deg,
+      #2a0205 0%,
+      #7c0d14 2.2%,
+      #a8161f 4.2%,
+      #6a0a10 6.5%,
+      #340306 8.8%,
+      #8e1018 11.4%,
+      #260104 13.5%
+    );
+  box-shadow: inset 0 0 80px rgba(0, 0, 0, 0.55);
+}
+
+/* Top draped stage valance with gold trim */
+.curtain-valance {
+  background-color: #460509;
+  background-image:
+    linear-gradient(
+      180deg,
+      rgba(0, 0, 0, 0.65) 0%,
+      rgba(90, 8, 13, 0.25) 60%,
+      rgba(0, 0, 0, 0.55) 100%
+    ),
+    repeating-linear-gradient(
+      90deg,
+      #1f0103 0px,
+      #6f0b11 24px,
+      #9a141c 44px,
+      #59080d 66px,
+      #240204 88px
+    );
+  border-bottom: 3px solid #d4af37;
+  box-shadow:
+    0 12px 34px rgba(0, 0, 0, 0.72),
+    0 3px 10px rgba(212, 175, 55, 0.35);
+}
+
+/* Metallic gold countdown numeral */
+.gold-numeral {
+  background-image: linear-gradient(
+    180deg,
+    #fff7d6 0%,
+    #f5d061 38%,
+    #d4a020 72%,
+    #fff0b5 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 28px rgba(245, 208, 97, 0.65))
+    drop-shadow(0 12px 30px rgba(0, 0, 0, 0.85));
 }
