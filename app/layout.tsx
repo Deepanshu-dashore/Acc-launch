@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "कृषि लागत क्लिनिक — App Launch",
+  title: "एग्रीकल्चर कॉस्ट क्लिनिक — App Launch",
   description: "स्मार्ट फार्म खर्च प्रबंधन और लाभ ट्रैकिंग — ऐप लॉन्च",
 };
 
