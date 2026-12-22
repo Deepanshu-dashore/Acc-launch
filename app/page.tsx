@@ -12,7 +12,7 @@ export default function Home() {
       <main className="relative flex h-screen w-screen items-center justify-center overflow-hidden bg-[#eef6fb]">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
-          src="/video/launch-reveal-v4.jpg"
+          src="/video/launch-reveal-v5.jpg"
           alt="एग्रीकल्चर कॉस्ट क्लिनिक — ऐप लॉन्च"
           fetchPriority="high"
           decoding="async"
